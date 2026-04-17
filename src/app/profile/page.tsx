@@ -1,13 +1,13 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useRouter, useSearchParams } from 'next/navigation'
 import AppShell from '@/components/AppShell'
 import { Profile } from '@/types/database'
 import { getBadgeEmoji } from '@/lib/utils'
 
-export default function ProfilePage() {
+function ProfileContent() {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [fullName, setFullName] = useState('')
   const [saving, setSaving] = useState(false)
@@ -154,5 +154,19 @@ export default function ProfilePage() {
         </div>
       </div>
     </AppShell>
+  )
+}
+
+export default function ProfilePage() {
+  return (
+    <Suspense fallback={
+      <AppShell>
+        <div className="animate-pulse space-y-4">
+          <div className="h-32 bg-white/50 rounded-2xl" />
+        </div>
+      </AppShell>
+    }>
+      <ProfileContent />
+    </Suspense>
   )
 }
