@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "migrate": "node supabase/migrate.mjs",
+    "migrate:status": "node supabase/migrate.mjs --status",
+    "migrate:fresh": "node supabase/migrate.mjs --fresh"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

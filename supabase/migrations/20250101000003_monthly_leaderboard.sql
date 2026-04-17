@@ -1,50 +1,57 @@
 -- ============================================
--- SPA GAMIFY v4 - Monthly Leaderboard Reset & History
--- Run this AFTER v1, v2, and v3 schemas
+-- Migration 004: Monthly Leaderboard & Points Tracking
+-- Monthly snapshots, all-time/monthly point columns,
+-- updated verify functions, monthly reset function
 -- ============================================
 
 -- 1. MONTHLY LEADERBOARD SNAPSHOTS
-create table public.monthly_leaderboards (
+create table if not exists public.monthly_leaderboards (
   id uuid default gen_random_uuid() primary key,
   year integer not null,
-  month integer not null, -- 1-12
+  month integer not null,
   profile_id uuid references public.profiles on delete cascade not null,
-  full_name text not null, -- snapshot of name at time of recording
+  full_name text not null,
   points_earned integer not null default 0,
   tasks_completed integer not null default 0,
   tasks_verified integer not null default 0,
-  rank integer, -- calculated when month closes
-  badge_tier text, -- tier at end of month
+  rank integer,
+  badge_tier text,
   created_at timestamptz not null default now(),
-  -- One entry per user per month
   unique(year, month, profile_id)
 );
 
 alter table public.monthly_leaderboards enable row level security;
 
-create policy "Monthly leaderboards viewable by all authenticated"
-  on public.monthly_leaderboards for select
-  using (auth.role() = 'authenticated');
+do $$ begin
+  if not exists (select 1 from pg_policies where tablename = 'monthly_leaderboards' and policyname = 'Monthly leaderboards viewable by all authenticated') then
+    create policy "Monthly leaderboards viewable by all authenticated"
+      on public.monthly_leaderboards for select
+      using (auth.role() = 'authenticated');
+  end if;
+end $$;
 
-create policy "System can insert monthly leaderboards"
-  on public.monthly_leaderboards for insert
-  with check (true);
+do $$ begin
+  if not exists (select 1 from pg_policies where tablename = 'monthly_leaderboards' and policyname = 'System can insert monthly leaderboards') then
+    create policy "System can insert monthly leaderboards"
+      on public.monthly_leaderboards for insert
+      with check (true);
+  end if;
+end $$;
 
-create policy "System can update monthly leaderboards"
-  on public.monthly_leaderboards for update
-  using (true);
+do $$ begin
+  if not exists (select 1 from pg_policies where tablename = 'monthly_leaderboards' and policyname = 'System can update monthly leaderboards') then
+    create policy "System can update monthly leaderboards"
+      on public.monthly_leaderboards for update
+      using (true);
+  end if;
+end $$;
 
--- 2. Add monthly_points column to profiles (resets each month)
+-- 2. Add monthly_points and all_time_points columns to profiles
 alter table public.profiles
   add column if not exists monthly_points integer not null default 0,
   add column if not exists all_time_points integer not null default 0;
 
--- Backfill: set all_time_points to current total_points
-update public.profiles
-set all_time_points = total_points,
-    monthly_points = total_points;
-
--- 3. FUNCTION: Update verify_task_completion to also track monthly_points
+-- 3. FUNCTION: Verify bonus task completion (with monthly tracking)
 create or replace function public.verify_task_completion(
   completion_id uuid,
   verifier_id uuid
@@ -136,7 +143,7 @@ begin
 end;
 $$ language plpgsql security definer;
 
--- 4. FUNCTION: Update verify_daily_task to also track monthly_points
+-- 4. FUNCTION: Verify daily task (with monthly tracking)
 create or replace function public.verify_daily_task(
   instance_id uuid,
   verifier_id uuid
@@ -228,7 +235,7 @@ begin
 end;
 $$ language plpgsql security definer;
 
--- 5. FUNCTION: Monthly reset - snapshot final rankings and reset monthly_points
+-- 5. FUNCTION: Monthly reset - snapshot rankings and reset monthly_points
 create or replace function public.reset_monthly_leaderboard()
 returns void as $$
 declare
@@ -237,14 +244,9 @@ declare
   v_record record;
   v_rank integer := 0;
 begin
-  -- Determine PREVIOUS month (the one we're closing)
   v_year := extract(year from (now() - interval '1 day'))::integer;
   v_month := extract(month from (now() - interval '1 day'))::integer;
 
-  -- If called on Jan 1, close December of previous year
-  -- The above logic handles that automatically since (Jan 1 - 1 day) = Dec 31
-
-  -- Update ranks for the closing month based on points_earned
   v_rank := 0;
   for v_record in
     select id
@@ -262,11 +264,8 @@ begin
     where id = v_record.id;
   end loop;
 
-  -- Reset monthly_points on all profiles for the new month
+  -- Reset monthly_points for the new month
   update public.profiles
   set monthly_points = 0;
-
-  -- total_points stays as-is (used for badge progression)
-  -- all_time_points stays as-is (cumulative forever)
 end;
 $$ language plpgsql security definer;

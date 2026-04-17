@@ -11,112 +11,257 @@ A gamification tool for spas to motivate employees with points, badges, leaderbo
 5. Points accumulate toward **badge tiers** (Bronze → Silver → Gold → Platinum)
 6. Points can be **redeemed** for rewards you define (gift cards, PTO, treatments, etc.)
 
-## Setup Guide (15 minutes)
+---
 
-### Step 1: Create a Supabase Project (Free)
+## Quick Start (15 minutes)
+
+### 1. Create a Supabase Project
 
 1. Go to [supabase.com](https://supabase.com) and create a free account
-2. Click **New Project**, give it a name like "spa-gamify"
-3. Save the **database password** somewhere safe
-4. Once created, go to **Settings → API Keys** and copy:
-   - `Project URL` → this is your `NEXT_PUBLIC_SUPABASE_URL`
-   - `Publishable key` (starts with `sb_publishable_...`) → this is your `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+2. Click **New Project**, name it "spa-gamify", and save the **database password**
+3. Once created, go to **Settings → API** and copy these values:
+   - `Project URL` → your `NEXT_PUBLIC_SUPABASE_URL`
+   - `anon` `public` key (starts with `eyJ...`) → your `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `service_role` `secret` key (starts with `eyJ...`) → your `SUPABASE_SERVICE_ROLE_KEY`
 
-### Step 2: Set Up the Database
+### 2. Install & Configure
 
-1. In Supabase, go to **SQL Editor**
-2. Click **New Query**
-3. Copy and paste the entire contents of `supabase-schema.sql` into the editor
-4. Click **Run** — this creates all tables, policies, functions, and seed data
-5. Create a **New Query** again
-6. Copy and paste the contents of `supabase-schema-v2-daily-tasks.sql`
-7. Click **Run** — this adds the daily recurring task system with pre-loaded spa tasks
-8. Create one more **New Query**
-9. Copy and paste the contents of `supabase-schema-v3-subtasks.sql`
-10. Click **Run** — this adds subtask checklists within daily tasks (e.g., Open Spa has 8 steps)
-11. Create one more **New Query**
-12. Copy and paste the contents of `supabase-schema-v4-monthly-leaderboard.sql`
-13. Click **Run** — this adds monthly leaderboard tracking with auto-reset on the 1st of each month
+```bash
+git clone <your-repo-url>
+cd spa-gamify
+npm install
+cp .env.example .env.local
+```
 
-### Step 3: Configure Auth
+Edit `.env.local` with your Supabase credentials:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJ...your-anon-key
+SUPABASE_SERVICE_ROLE_KEY=eyJ...your-service-role-key
+CRON_SECRET=any-random-string-you-choose
+```
+
+### 3. Set Up the Database
+
+Choose **one** of the methods below to apply the database schema.
+
+---
+
+## Database Migrations
+
+All migrations are in `supabase/migrations/`, using Supabase's timestamp-based naming convention:
+
+| Migration | Description |
+|-----------|-------------|
+| `20250101000000_core_tables.sql` | Profiles, categories, tasks, completions, rewards, redemptions, badges, RLS policies, auth trigger |
+| `20250101000001_daily_tasks.sql` | Scheduled recurring tasks, daily instances, generate/claim/complete functions |
+| `20250101000002_subtasks.sql` | Subtask checklists within daily tasks |
+| `20250101000003_monthly_leaderboard.sql` | Monthly/all-time point tracking, verify functions, leaderboard snapshot & reset |
+| `20250101000004_seed_data.sql` | Default spa tasks, badges, rewards, schedules, subtasks |
+| `20250101000005_fix_points_sync.sql` | Recalculates all points from verified data (safe to re-run) |
+
+### Option A: Supabase CLI (recommended)
+
+The [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started) is the official way to manage migrations. Install it, then:
+
+```bash
+# Install Supabase CLI (macOS)
+brew install supabase/tap/supabase
+
+# Link to your remote project
+supabase link --project-ref your-project-id
+# (find your project-id in the Supabase dashboard URL)
+
+# Push all migrations to your remote database
+supabase db push
+```
+
+The CLI tracks applied migrations in `supabase_migrations.schema_migrations` and will only run new ones on subsequent pushes.
+
+**Useful commands:**
+
+| Command | Description |
+|---------|-------------|
+| `supabase db push` | Push pending migrations to remote database |
+| `supabase db push --dry-run` | Preview which migrations will run |
+| `supabase migration list` | Show migration status (local vs remote) |
+| `supabase migration new my_change` | Create a new timestamped migration file |
+| `supabase db reset` | Reset local database and re-run all migrations |
+
+### Option B: npm migrate (no CLI required)
+
+A lightweight migration runner is included that works directly through the Supabase REST API. It uses the same `supabase_migrations.schema_migrations` tracking table, so it stays compatible with the Supabase CLI.
+
+**One-time setup:** Copy `supabase/setup.sql` into Supabase **SQL Editor** and click **Run**.
+
+Then:
+
+```bash
+# Run all pending migrations
+npm run migrate
+
+# Check which migrations have been applied
+npm run migrate:status
+
+# Re-run all migrations from scratch
+npm run migrate:fresh
+
+# Run a specific migration by timestamp prefix
+npm run migrate -- --run 20250101000005
+```
+
+### Option C: Manual SQL (copy-paste)
+
+Open each file in `supabase/migrations/` in order and paste into the Supabase **SQL Editor → New Query → Run**.
+
+---
+
+### 4. Configure Auth
 
 1. In Supabase, go to **Authentication → Providers**
 2. Make sure **Email** is enabled (it is by default)
-3. Optional: For easier login, go to **Authentication → Settings** and disable "Confirm email" during testing
+3. Optional: Go to **Authentication → Settings** and disable "Confirm email" during testing
 
-### Step 4: Deploy to Vercel
+### 5. Run Locally
 
-1. Push this project to a GitHub repository
-2. Go to [vercel.com](https://vercel.com) and sign in with GitHub
-3. Click **Import Project** and select your repo
-4. Add these **Environment Variables**:
-   - `NEXT_PUBLIC_SUPABASE_URL` = your Supabase project URL
-   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` = your Supabase publishable key (starts with `sb_publishable_...`)
-   - `SUPABASE_SECRET_KEY` = your Supabase secret key (starts with `sb_secret_...`, from Settings → API Keys)
-   - `CRON_SECRET` = any random string (e.g. `mysecret123`) — used to protect the daily task generation endpoint
-5. Click **Deploy**
-6. The `vercel.json` includes a cron job that runs at 6 AM UTC daily to auto-generate that day's tasks
+```bash
+npm run dev
+```
 
-### Step 5: Make Yourself Admin
+Open [http://localhost:3000](http://localhost:3000).
+
+### 6. Make Yourself Admin
 
 After signing up as the first user:
 1. Go to Supabase → **Table Editor → profiles**
 2. Find your row and change `role` from `employee` to `admin`
 3. Now you can access the Admin panel to manage tasks and rewards
 
-## Local Development
+### 7. Deploy to Vercel
 
-```bash
-# Install dependencies
-npm install
+1. Push this project to a GitHub repository
+2. Go to [vercel.com](https://vercel.com) and sign in with GitHub
+3. Click **Import Project** and select your repo
+4. Add these **Environment Variables**:
 
-# Copy env file and add your Supabase keys
-cp .env.example .env.local
+| Variable | Value | Where to find it |
+|----------|-------|-------------------|
+| `NEXT_PUBLIC_SUPABASE_URL` | `https://xxx.supabase.co` | Supabase → Settings → API |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `eyJ...` | Supabase → Settings → API → anon public |
+| `SUPABASE_SERVICE_ROLE_KEY` | `eyJ...` | Supabase → Settings → API → service_role secret |
+| `CRON_SECRET` | Any random string | You create this |
 
-# Run dev server
-npm run dev
-```
+5. Click **Deploy**
 
-Open [http://localhost:3000](http://localhost:3000).
+**Cron jobs** (configured in `vercel.json`):
+- **Daily at 6 AM UTC** — auto-generates that day's task instances from schedules
+- **1st of each month at midnight UTC** — snapshots the monthly leaderboard and resets points
+
+---
 
 ## Features
 
-- **Daily Checklist** — Recurring tasks auto-generated each day, grouped by time slot (Morning/Midday/Evening)
-- **Automated Scheduling** — Set tasks to repeat daily, weekdays, weekends, specific days, or monthly
-- **Task Board** — Browse and complete bonus tasks across categories (Service, Operations, Client Care, Training)
-- **Peer Verification** — Teammates verify each other's work (verifiers get 2 bonus points)
-- **Points & Leaderboard** — Real-time rankings and point tracking
-- **Badge Tiers** — Bronze (50pts) → Silver (200pts) → Gold (500pts) → Platinum (1000pts)
-- **Rewards Shop** — Redeem points for rewards you define
-- **Admin Panel** — Manage tasks, rewards, schedules, team roles, and fulfill redemptions
-- **Auto-Generation** — Vercel Cron runs at 6 AM daily to create that day's task instances
-- **Mobile-First** — Designed for phones with bottom navigation
+### For Employees
+- **Daily Checklist** — Recurring tasks auto-generated each day, grouped by time slot (Morning / Midday / Evening)
+- **Subtask Checklists** — Expandable step-by-step checklists within daily tasks (e.g., "Open Spa" has 8 steps)
+- **Bonus Task Board** — Browse and complete one-off tasks across categories (Service, Operations, Client Care, Training)
+- **Peer Verification** — Verify teammates' completed work and earn 2 bonus points per verification
+- **Points & Leaderboard** — Real-time rankings with This Month, All Time, and History views
+- **Badge Progression** — Earn badge tiers as you accumulate points
+- **Rewards Shop** — Redeem points for rewards (gift cards, PTO, spa treatments, etc.)
+- **Profile** — View your stats and update your display name
 
-## Pre-Loaded Daily Tasks
+### For Admins
+- **Overview Dashboard** — Team stats at a glance
+- **Task Management** — Create, edit, and toggle bonus tasks with subtask support
+- **Schedule Management** — Set up recurring daily tasks with recurrence patterns and time slots
+- **Rewards Management** — Add, hide, or delete rewards; manage point costs
+- **Team Management** — View all employees and change roles
+- **Redemption Fulfillment** — Approve or cancel reward redemptions
 
-The system comes with these spa-specific recurring tasks ready to go:
+### Automated
+- **Daily Task Generation** — Vercel Cron creates daily task instances from schedules at 6 AM UTC
+- **Monthly Leaderboard Reset** — Snapshots final rankings and resets monthly points on the 1st
+- **Badge Tier Auto-Update** — Badge tier recalculated on every verification
 
-| Task | Time Slot | Schedule |
-|------|-----------|----------|
-| Open Spa - Full Checklist | Morning | Daily |
-| Clean Front Lobby & Reception | Morning | Daily |
-| Verify Supplies in All Rooms | Morning | Daily |
-| Clean Break Room | Midday | Daily |
-| Clean & Restock Restrooms | Midday | Daily |
-| Laundry - Wash & Fold | Midday | Daily |
-| Midday Room Reset | Midday | Weekdays |
-| Check Retail Inventory | Evening | Weekdays |
-| End-of-Day Equipment Check | Evening | Daily |
-| Close Spa - Full Checklist | Evening | Daily |
+---
 
-## Tech Stack
+## Project Structure
 
-- **Next.js 14** (App Router)
-- **Supabase** (PostgreSQL + Auth + Row Level Security) — free tier
-- **Tailwind CSS** — styling
-- **Vercel** — hosting (free tier)
+```
+spa-gamify/
+├── src/
+│   ├── app/
+│   │   ├── layout.tsx              # Root layout
+│   │   ├── login/page.tsx          # Sign in / sign up
+│   │   ├── dashboard/page.tsx      # Main dashboard
+│   │   ├── daily/page.tsx          # Daily checklist with subtasks
+│   │   ├── tasks/page.tsx          # Bonus task board
+│   │   ├── verify/page.tsx         # Peer verification (bonus + daily)
+│   │   ├── leaderboard/page.tsx    # Leaderboard (monthly/all-time/history)
+│   │   ├── rewards/page.tsx        # Rewards shop
+│   │   ├── profile/page.tsx        # Profile settings
+│   │   ├── admin/page.tsx          # Admin panel (6 tabs)
+│   │   └── api/
+│   │       ├── daily-tasks/route.ts    # Cron: generate daily tasks
+│   │       └── monthly-reset/route.ts  # Cron: monthly leaderboard reset
+│   ├── components/
+│   │   ├── AppShell.tsx            # Auth wrapper + layout
+│   │   ├── TopBar.tsx              # Header with points + avatar
+│   │   └── BottomNav.tsx           # 5-tab mobile navigation
+│   ├── lib/
+│   │   ├── supabase-browser.ts     # Browser Supabase client
+│   │   ├── supabase-server.ts      # Server Supabase client
+│   │   └── utils.ts                # Badge helpers, time formatting
+│   └── types/
+│       └── database.ts             # TypeScript types for all tables
+├── supabase/
+│   ├── config.toml                 # Supabase CLI project config
+│   ├── setup.sql                   # One-time setup for npm migrate
+│   ├── migrate.mjs                 # Lightweight migration runner
+│   └── migrations/                 # All database migrations (timestamped)
+│       ├── 20250101000000_core_tables.sql
+│       ├── 20250101000001_daily_tasks.sql
+│       ├── 20250101000002_subtasks.sql
+│       ├── 20250101000003_monthly_leaderboard.sql
+│       ├── 20250101000004_seed_data.sql
+│       └── 20250101000005_fix_points_sync.sql
+├── vercel.json                     # Cron job configuration
+├── .env.example                    # Environment variable template
+└── package.json
+```
 
-## Badge Tiers
+---
+
+## Database Schema
+
+### Tables
+
+| Table | Description |
+|-------|-------------|
+| `profiles` | User profiles (extends auth.users) — name, role, points, badge tier |
+| `task_categories` | Categories: Service, Operations, Client Care, Training |
+| `tasks` | Task definitions with points and category |
+| `task_completions` | Bonus task completions (pending → verified / rejected) |
+| `rewards` | Redeemable rewards with point costs |
+| `redemptions` | Reward redemption history |
+| `badges` | Badge tier definitions (Bronze, Silver, Gold, Platinum) |
+| `scheduled_tasks` | Recurring task templates (daily, weekdays, weekends, etc.) |
+| `daily_task_instances` | Generated daily task instances per date |
+| `task_subtasks` | Subtask checklists within tasks |
+| `daily_subtask_completions` | Per-instance subtask completion tracking |
+| `monthly_leaderboards` | Historical monthly leaderboard snapshots |
+
+### Point System
+
+| Column | Description |
+|--------|-------------|
+| `total_points` | Cumulative points used for badge progression |
+| `monthly_points` | Current month's points (resets on the 1st) |
+| `all_time_points` | Lifetime cumulative points (never resets) |
+
+### Badge Tiers
 
 | Tier | Points Required |
 |------|----------------|
@@ -125,8 +270,56 @@ The system comes with these spa-specific recurring tasks ready to go:
 | Gold | 500 |
 | Platinum | 1,000 |
 
+### Key Functions
+
+| Function | Purpose |
+|----------|---------|
+| `handle_new_user()` | Auto-creates profile on signup |
+| `generate_daily_tasks(date)` | Creates daily instances from schedules |
+| `claim_daily_task(id, user)` | Claims an open daily task |
+| `complete_daily_task(id, user)` | Marks daily task as pending verification |
+| `verify_daily_task(id, verifier)` | Verifies daily task, awards points, updates leaderboard |
+| `verify_task_completion(id, verifier)` | Verifies bonus task, awards points, updates leaderboard |
+| `reset_monthly_leaderboard()` | Snapshots rankings, resets monthly points |
+
+---
+
+## Tech Stack
+
+| Technology | Purpose |
+|------------|---------|
+| **Next.js 14** (App Router) | React framework |
+| **Supabase** | PostgreSQL database, Auth, Row Level Security |
+| **Tailwind CSS** | Styling |
+| **Vercel** | Hosting + Cron jobs |
+
+All tiers used are **free**.
+
+---
+
 ## Customization
 
-- Edit tasks and rewards from the Admin panel (no code changes needed)
-- Badge thresholds can be adjusted in `supabase-schema.sql` (the `verify_task_completion` function)
-- Categories and their colors/icons are managed via the `task_categories` table
+- **Tasks & Rewards** — Edit from the Admin panel (no code changes needed)
+- **Badge thresholds** — Modify in `supabase/migrations/20250101000003_monthly_leaderboard.sql` (the verify functions)
+- **Categories** — Managed via the `task_categories` table
+- **Cron schedule** — Edit `vercel.json` (uses standard cron syntax)
+- **New migrations** — Run `supabase migration new my_change` or manually create a timestamped file in `supabase/migrations/`
+
+---
+
+## Adding New Migrations
+
+Using Supabase CLI:
+```bash
+supabase migration new add_notifications
+# Edit the generated file in supabase/migrations/
+supabase db push
+```
+
+Manually:
+```bash
+# Create a new file with a timestamp greater than existing ones
+touch supabase/migrations/20260417000000_add_notifications.sql
+# Edit the file, then run:
+npm run migrate
+```
