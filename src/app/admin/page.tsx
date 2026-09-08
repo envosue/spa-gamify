@@ -87,6 +87,11 @@ export default function AdminPage() {
   const [editingSubtasksFor, setEditingSubtasksFor] = useState<string | null>(null)
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('')
 
+  // Password reset state
+  const [resetPasswordFor, setResetPasswordFor] = useState<string | null>(null)
+  const [newPasswordInput, setNewPasswordInput] = useState('')
+  const [resettingPassword, setResettingPassword] = useState(false)
+
   // Activity log state
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([])
   const [activityFilter, setActivityFilter] = useState<string>('all')
@@ -345,6 +350,32 @@ export default function AdminPage() {
       alert(`Generated ${data} new task instances for today!`)
       loadData()
     }
+  }
+
+  async function resetPassword(userId: string) {
+    if (!newPasswordInput || newPasswordInput.length < 6) {
+      alert('Password must be at least 6 characters')
+      return
+    }
+    setResettingPassword(true)
+    try {
+      const res = await fetch('/api/admin/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, newPassword: newPasswordInput }),
+      })
+      const data = await res.json()
+      if (data.error) {
+        alert('Error: ' + data.error)
+      } else {
+        alert('Password reset successfully!')
+        setResetPasswordFor(null)
+        setNewPasswordInput('')
+      }
+    } catch (err: any) {
+      alert('Error: ' + err.message)
+    }
+    setResettingPassword(false)
   }
 
   async function addSubtask(taskId: string) {
@@ -859,22 +890,55 @@ export default function AdminPage() {
       {activeTab === 'team' && (
         <div className="space-y-2">
           {team.map((member) => (
-            <div key={member.id} className="bg-white rounded-xl px-4 py-3 shadow-sm flex items-center gap-3">
-              <div className="w-10 h-10 bg-gradient-to-br from-green-400 to-emerald-500 rounded-full flex items-center justify-center text-white font-bold">
-                {member.full_name.charAt(0)}
+            <div key={member.id} className="bg-white rounded-xl shadow-sm overflow-hidden">
+              <div className="px-4 py-3 flex items-center gap-3">
+                <div className="w-10 h-10 bg-gradient-to-br from-green-400 to-emerald-500 rounded-full flex items-center justify-center text-white font-bold">
+                  {member.full_name.charAt(0)}
+                </div>
+                <div className="flex-1">
+                  <p className="text-sm font-medium text-gray-800">{member.full_name}</p>
+                  <p className="text-xs text-gray-400">{member.total_points} pts &middot; {member.badge_tier}</p>
+                </div>
+                <button
+                  onClick={() => setResetPasswordFor(resetPasswordFor === member.id ? null : member.id)}
+                  className="text-xs px-2 py-1 rounded-lg bg-orange-50 text-orange-600 font-medium"
+                >
+                  {'\u{1F510}'} Reset
+                </button>
+                <button
+                  onClick={() => toggleAdmin(member.id, member.role)}
+                  className={`text-xs px-3 py-1 rounded-full font-medium ${
+                    member.role === 'admin' ? 'bg-purple-100 text-purple-700' : 'bg-gray-100 text-gray-500'
+                  }`}
+                >
+                  {member.role === 'admin' ? 'Admin' : 'Employee'}
+                </button>
               </div>
-              <div className="flex-1">
-                <p className="text-sm font-medium text-gray-800">{member.full_name}</p>
-                <p className="text-xs text-gray-400">{member.total_points} pts &middot; {member.badge_tier}</p>
-              </div>
-              <button
-                onClick={() => toggleAdmin(member.id, member.role)}
-                className={`text-xs px-3 py-1 rounded-full font-medium ${
-                  member.role === 'admin' ? 'bg-purple-100 text-purple-700' : 'bg-gray-100 text-gray-500'
-                }`}
-              >
-                {member.role === 'admin' ? 'Admin' : 'Employee'}
-              </button>
+
+              {/* Inline password reset */}
+              {resetPasswordFor === member.id && (
+                <div className="px-4 pb-4 border-t border-gray-50">
+                  <p className="text-xs text-gray-500 mt-3 mb-2 font-medium">
+                    Set new password for {member.full_name}
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newPasswordInput}
+                      onChange={(e) => setNewPasswordInput(e.target.value)}
+                      placeholder="New password (min 6 chars)"
+                      className="flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                    <button
+                      onClick={() => resetPassword(member.id)}
+                      disabled={resettingPassword || newPasswordInput.length < 6}
+                      className="px-4 py-2 bg-orange-600 text-white text-sm font-medium rounded-lg disabled:opacity-50"
+                    >
+                      {resettingPassword ? '...' : 'Set'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ))}
         </div>
