@@ -4,9 +4,9 @@ import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
-import { Profile, Task, TaskCategory, Reward, Redemption, ScheduledTask, TaskSubtask } from '@/types/database'
+import { Profile, Task, TaskCategory, Reward, Redemption, ScheduledTask, TaskSubtask, ActivityLog } from '@/types/database'
 
-type Tab = 'overview' | 'tasks' | 'schedules' | 'rewards' | 'team' | 'redemptions'
+type Tab = 'overview' | 'tasks' | 'schedules' | 'rewards' | 'team' | 'redemptions' | 'activity' | 'analytics'
 
 const RECURRENCE_LABELS: Record<string, string> = {
   daily: 'Every Day',
@@ -24,6 +24,44 @@ const TIME_SLOT_LABELS: Record<string, string> = {
 }
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+const ACTION_CONFIG: Record<string, { label: string; icon: string; color: string }> = {
+  task_started: { label: 'Started', icon: '\u{25B6}\u{FE0F}', color: 'bg-blue-100 text-blue-700' },
+  task_completed: { label: 'Completed', icon: '\u{2705}', color: 'bg-green-100 text-green-700' },
+  task_verified: { label: 'Verified', icon: '\u{1F50D}', color: 'bg-purple-100 text-purple-700' },
+  subtask_completed: { label: 'Step done', icon: '\u{2611}\u{FE0F}', color: 'bg-teal-100 text-teal-700' },
+  subtask_uncompleted: { label: 'Step undone', icon: '\u{2716}', color: 'bg-gray-100 text-gray-600' },
+  bonus_submitted: { label: 'Bonus submitted', icon: '\u{1F4E4}', color: 'bg-yellow-100 text-yellow-700' },
+  bonus_verified: { label: 'Bonus verified', icon: '\u{2B50}', color: 'bg-yellow-100 text-yellow-700' },
+}
+
+function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  if (mins < 60) return `${mins}m ${secs}s`
+  const hrs = Math.floor(mins / 60)
+  const remainMins = mins % 60
+  return `${hrs}h ${remainMins}m`
+}
+
+function formatTime(dateStr: string): string {
+  return new Date(dateStr).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+}
+
+function formatDate(dateStr: string): string {
+  return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
+type TaskAnalytics = {
+  task_title: string
+  task_id: string
+  time_slot: string | null
+  count: number
+  avg_seconds: number
+  min_seconds: number
+  max_seconds: number
+}
 
 export default function AdminPage() {
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -49,12 +87,27 @@ export default function AdminPage() {
   const [editingSubtasksFor, setEditingSubtasksFor] = useState<string | null>(null)
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('')
 
+  // Activity log state
+  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([])
+  const [activityFilter, setActivityFilter] = useState<string>('all')
+  const [activityDateFilter, setActivityDateFilter] = useState<string>('today')
+
+  // Analytics state
+  const [taskAnalytics, setTaskAnalytics] = useState<TaskAnalytics[]>([])
+  const [analyticsDateRange, setAnalyticsDateRange] = useState<string>('7d')
+  const [analyticsEmployee, setAnalyticsEmployee] = useState<string>('all')
+
   const supabase = createClient()
   const router = useRouter()
 
   useEffect(() => {
     loadData()
   }, [])
+
+  useEffect(() => {
+    if (activeTab === 'activity') loadActivityLogs()
+    if (activeTab === 'analytics') loadAnalytics()
+  }, [activeTab, activityFilter, activityDateFilter, analyticsDateRange, analyticsEmployee])
 
   async function loadData() {
     const { data: { user } } = await supabase.auth.getUser()
@@ -86,7 +139,6 @@ export default function AdminPage() {
       .limit(50)
     setRedemptions(rd || [])
 
-    // Load scheduled tasks
     const { data: st } = await supabase
       .from('scheduled_tasks')
       .select('*, tasks(*, task_categories(*))')
@@ -94,7 +146,6 @@ export default function AdminPage() {
       .order('created_at')
     setScheduledTasks(st || [])
 
-    // Load all subtasks grouped by task
     const { data: allSubtasks } = await supabase
       .from('task_subtasks')
       .select('*')
@@ -106,7 +157,6 @@ export default function AdminPage() {
     }
     setSubtasksByTask(stMap)
 
-    // Stats
     const { count: totalC } = await supabase
       .from('task_completions').select('*', { count: 'exact', head: true }).eq('status', 'verified')
     const { count: pendingC } = await supabase
@@ -124,6 +174,95 @@ export default function AdminPage() {
       dailyToday: dailyTodayArr.length,
       dailyDone: dailyTodayArr.filter((d: any) => d.status === 'verified').length,
     })
+  }
+
+  async function loadActivityLogs() {
+    let query = supabase
+      .from('activity_logs')
+      .select('*, actor:actor_id(full_name, badge_tier)')
+      .order('created_at', { ascending: false })
+      .limit(100)
+
+    // Date filter
+    const now = new Date()
+    if (activityDateFilter === 'today') {
+      query = query.gte('created_at', new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString())
+    } else if (activityDateFilter === '7d') {
+      const d = new Date(now)
+      d.setDate(d.getDate() - 7)
+      query = query.gte('created_at', d.toISOString())
+    } else if (activityDateFilter === '30d') {
+      const d = new Date(now)
+      d.setDate(d.getDate() - 30)
+      query = query.gte('created_at', d.toISOString())
+    }
+
+    // Action filter
+    if (activityFilter !== 'all') {
+      query = query.eq('action', activityFilter)
+    }
+
+    const { data } = await query
+    setActivityLogs(data || [])
+  }
+
+  async function loadAnalytics() {
+    const now = new Date()
+    let sinceDate: Date
+    if (analyticsDateRange === '7d') {
+      sinceDate = new Date(now)
+      sinceDate.setDate(sinceDate.getDate() - 7)
+    } else if (analyticsDateRange === '30d') {
+      sinceDate = new Date(now)
+      sinceDate.setDate(sinceDate.getDate() - 30)
+    } else {
+      sinceDate = new Date(now)
+      sinceDate.setDate(sinceDate.getDate() - 90)
+    }
+
+    let query = supabase
+      .from('activity_logs')
+      .select('*')
+      .eq('action', 'task_completed')
+      .not('duration_seconds', 'is', null)
+      .gte('created_at', sinceDate.toISOString())
+      .order('created_at', { ascending: false })
+
+    if (analyticsEmployee !== 'all') {
+      query = query.eq('actor_id', analyticsEmployee)
+    }
+
+    const { data } = await query
+    const logs = data || []
+
+    // Group by task_title + time_slot
+    const grouped: Record<string, { task_title: string; task_id: string; time_slot: string | null; durations: number[] }> = {}
+    for (const log of logs) {
+      const key = `${log.task_id}_${log.time_slot || 'none'}`
+      if (!grouped[key]) {
+        grouped[key] = {
+          task_title: log.task_title || 'Unknown',
+          task_id: log.task_id || '',
+          time_slot: log.time_slot,
+          durations: [],
+        }
+      }
+      grouped[key].durations.push(log.duration_seconds!)
+    }
+
+    const analytics: TaskAnalytics[] = Object.values(grouped).map((g) => ({
+      task_title: g.task_title,
+      task_id: g.task_id,
+      time_slot: g.time_slot,
+      count: g.durations.length,
+      avg_seconds: Math.round(g.durations.reduce((a, b) => a + b, 0) / g.durations.length),
+      min_seconds: Math.min(...g.durations),
+      max_seconds: Math.max(...g.durations),
+    }))
+
+    // Sort by avg time descending (slowest first)
+    analytics.sort((a, b) => b.avg_seconds - a.avg_seconds)
+    setTaskAnalytics(analytics)
   }
 
   async function createTask() {
@@ -249,6 +388,8 @@ export default function AdminPage() {
     { key: 'rewards', label: 'Rewards', icon: '\u{1F381}' },
     { key: 'team', label: 'Team', icon: '\u{1F465}' },
     { key: 'redemptions', label: 'Redeem', icon: '\u{1F4E6}' },
+    { key: 'activity', label: 'Activity', icon: '\u{1F4DD}' },
+    { key: 'analytics', label: 'Timing', icon: '\u{23F1}\u{FE0F}' },
   ]
 
   return (
@@ -410,7 +551,6 @@ export default function AdminPage() {
             </div>
           )}
 
-          {/* Scheduled Task List */}
           {scheduledTasks.length === 0 ? (
             <div className="bg-white rounded-xl p-8 text-center shadow-sm">
               <p className="text-gray-400">No recurring tasks scheduled yet</p>
@@ -566,7 +706,6 @@ export default function AdminPage() {
                     </button>
                   </div>
 
-                  {/* Subtask Editor */}
                   {isEditing && (
                     <div className="px-4 pb-4 border-t border-gray-50">
                       <p className="text-xs text-gray-500 mt-3 mb-2 font-medium">
@@ -774,6 +913,199 @@ export default function AdminPage() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Activity Log Tab */}
+      {activeTab === 'activity' && (
+        <div>
+          {/* Filters */}
+          <div className="bg-white rounded-xl p-3 shadow-sm mb-4 space-y-2">
+            <div className="flex gap-2">
+              {['today', '7d', '30d', 'all'].map((d) => (
+                <button
+                  key={d}
+                  onClick={() => setActivityDateFilter(d)}
+                  className={`flex-1 py-1.5 text-xs font-medium rounded-lg transition-all ${
+                    activityDateFilter === d ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  {d === 'today' ? 'Today' : d === '7d' ? '7 Days' : d === '30d' ? '30 Days' : 'All'}
+                </button>
+              ))}
+            </div>
+            <select
+              value={activityFilter}
+              onChange={(e) => setActivityFilter(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none"
+            >
+              <option value="all">All Actions</option>
+              <option value="task_started">Started</option>
+              <option value="task_completed">Completed</option>
+              <option value="task_verified">Verified</option>
+              <option value="subtask_completed">Step Done</option>
+              <option value="subtask_uncompleted">Step Undone</option>
+            </select>
+          </div>
+
+          {/* Log entries */}
+          {activityLogs.length === 0 ? (
+            <div className="bg-white rounded-xl p-8 text-center shadow-sm">
+              <div className="text-3xl mb-2">{'\u{1F4DD}'}</div>
+              <p className="text-gray-400">No activity logged yet</p>
+              <p className="text-xs text-gray-300 mt-1">Activity will appear here as employees start and complete tasks</p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {activityLogs.map((log) => {
+                const config = ACTION_CONFIG[log.action] || { label: log.action, icon: '\u{2022}', color: 'bg-gray-100 text-gray-600' }
+                return (
+                  <div key={log.id} className="bg-white rounded-xl px-4 py-3 shadow-sm">
+                    <div className="flex items-start gap-3">
+                      <span className="text-lg flex-shrink-0">{config.icon}</span>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm text-gray-800">
+                          <span className="font-medium">{(log.actor as any)?.full_name || 'System'}</span>
+                          {' '}
+                          <span className={`text-xs px-1.5 py-0.5 rounded-full ${config.color}`}>
+                            {config.label}
+                          </span>
+                        </p>
+                        <p className="text-xs text-gray-500 mt-0.5 truncate">
+                          {log.task_title}
+                          {log.subtask_title && <span className="text-gray-400"> — {log.subtask_title}</span>}
+                        </p>
+                        {log.duration_seconds != null && (
+                          <p className="text-xs text-blue-600 mt-0.5">
+                            {'\u{23F1}\u{FE0F}'} Duration: {formatDuration(log.duration_seconds)}
+                          </p>
+                        )}
+                        {log.time_slot && (
+                          <span className="text-[10px] text-gray-400">
+                            {TIME_SLOT_LABELS[log.time_slot] || log.time_slot}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-gray-400 flex-shrink-0 whitespace-nowrap">
+                        {formatTime(log.created_at)}
+                        <br />
+                        {formatDate(log.created_at)}
+                      </span>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Analytics / Timing Tab */}
+      {activeTab === 'analytics' && (
+        <div>
+          {/* Filters */}
+          <div className="bg-white rounded-xl p-3 shadow-sm mb-4 space-y-2">
+            <div className="flex gap-2">
+              {['7d', '30d', '90d'].map((d) => (
+                <button
+                  key={d}
+                  onClick={() => setAnalyticsDateRange(d)}
+                  className={`flex-1 py-1.5 text-xs font-medium rounded-lg transition-all ${
+                    analyticsDateRange === d ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  {d === '7d' ? '7 Days' : d === '30d' ? '30 Days' : '90 Days'}
+                </button>
+              ))}
+            </div>
+            <select
+              value={analyticsEmployee}
+              onChange={(e) => setAnalyticsEmployee(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none"
+            >
+              <option value="all">All Employees</option>
+              {team.map((m) => (
+                <option key={m.id} value={m.id}>{m.full_name}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Summary cards */}
+          {taskAnalytics.length > 0 && (
+            <div className="grid grid-cols-3 gap-2 mb-4">
+              <div className="bg-white rounded-xl p-3 shadow-sm text-center">
+                <p className="text-lg font-bold text-blue-600">
+                  {formatDuration(Math.round(taskAnalytics.reduce((s, t) => s + t.avg_seconds, 0) / taskAnalytics.length))}
+                </p>
+                <p className="text-[10px] text-gray-500">Avg Overall</p>
+              </div>
+              <div className="bg-white rounded-xl p-3 shadow-sm text-center">
+                <p className="text-lg font-bold text-green-600">
+                  {taskAnalytics.length > 0 ? formatDuration(Math.min(...taskAnalytics.map(t => t.avg_seconds))) : '-'}
+                </p>
+                <p className="text-[10px] text-gray-500">Fastest Task</p>
+              </div>
+              <div className="bg-white rounded-xl p-3 shadow-sm text-center">
+                <p className="text-lg font-bold text-red-500">
+                  {taskAnalytics.length > 0 ? formatDuration(Math.max(...taskAnalytics.map(t => t.avg_seconds))) : '-'}
+                </p>
+                <p className="text-[10px] text-gray-500">Slowest Task</p>
+              </div>
+            </div>
+          )}
+
+          {/* Task timing breakdown */}
+          {taskAnalytics.length === 0 ? (
+            <div className="bg-white rounded-xl p-8 text-center shadow-sm">
+              <div className="text-3xl mb-2">{'\u{23F1}\u{FE0F}'}</div>
+              <p className="text-gray-400">No timing data yet</p>
+              <p className="text-xs text-gray-300 mt-1">
+                Timing data appears after employees use &quot;Start Task&quot; and then complete tasks
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Task Completion Times</h3>
+              {taskAnalytics.map((task, idx) => {
+                const maxAvg = Math.max(...taskAnalytics.map(t => t.avg_seconds))
+                const barWidth = maxAvg > 0 ? (task.avg_seconds / maxAvg) * 100 : 0
+                const slotLabel = task.time_slot ? (TIME_SLOT_LABELS[task.time_slot] || task.time_slot) : ''
+
+                return (
+                  <div key={`${task.task_id}_${task.time_slot}_${idx}`} className="bg-white rounded-xl p-4 shadow-sm">
+                    <div className="flex items-start justify-between mb-2">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-gray-800 truncate">{task.task_title}</p>
+                        {slotLabel && (
+                          <span className="text-[10px] text-gray-400">{slotLabel}</span>
+                        )}
+                      </div>
+                      <div className="text-right flex-shrink-0 ml-2">
+                        <p className="text-sm font-bold text-blue-600">{formatDuration(task.avg_seconds)}</p>
+                        <p className="text-[10px] text-gray-400">avg of {task.count}</p>
+                      </div>
+                    </div>
+
+                    {/* Visual bar */}
+                    <div className="w-full bg-gray-100 rounded-full h-2 mb-2">
+                      <div
+                        className={`rounded-full h-2 transition-all duration-500 ${
+                          barWidth > 75 ? 'bg-red-400' : barWidth > 50 ? 'bg-yellow-400' : 'bg-green-400'
+                        }`}
+                        style={{ width: `${barWidth}%` }}
+                      />
+                    </div>
+
+                    {/* Min/Max */}
+                    <div className="flex justify-between text-[10px] text-gray-400">
+                      <span>Fastest: {formatDuration(task.min_seconds)}</span>
+                      <span>Slowest: {formatDuration(task.max_seconds)}</span>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
     </AppShell>

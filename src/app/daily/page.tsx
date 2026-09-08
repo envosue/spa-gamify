@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
@@ -18,10 +18,39 @@ const TIME_SLOT_CONFIG: Record<TimeSlot, { label: string; icon: string; range: s
 
 const STATUS_CONFIG = {
   open: { label: 'Open', color: 'bg-blue-100 text-blue-700', dot: 'bg-blue-500' },
-  claimed: { label: 'Claimed', color: 'bg-yellow-100 text-yellow-700', dot: 'bg-yellow-500' },
+  claimed: { label: 'In Progress', color: 'bg-yellow-100 text-yellow-700', dot: 'bg-yellow-500' },
   pending_verification: { label: 'Awaiting Verify', color: 'bg-orange-100 text-orange-700', dot: 'bg-orange-500' },
   verified: { label: 'Done', color: 'bg-green-100 text-green-700', dot: 'bg-green-500' },
   missed: { label: 'Missed', color: 'bg-red-100 text-red-700', dot: 'bg-red-500' },
+}
+
+function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  if (mins < 60) return `${mins}m ${secs}s`
+  const hrs = Math.floor(mins / 60)
+  const remainMins = mins % 60
+  return `${hrs}h ${remainMins}m`
+}
+
+function ElapsedTimer({ startedAt }: { startedAt: string }) {
+  const [elapsed, setElapsed] = useState(0)
+
+  useEffect(() => {
+    const start = new Date(startedAt).getTime()
+    const tick = () => setElapsed(Math.floor((Date.now() - start) / 1000))
+    tick()
+    const interval = setInterval(tick, 1000)
+    return () => clearInterval(interval)
+  }, [startedAt])
+
+  return (
+    <span className="inline-flex items-center gap-1 text-xs font-mono bg-yellow-50 text-yellow-700 px-2 py-0.5 rounded-full">
+      <span className="w-1.5 h-1.5 bg-yellow-500 rounded-full animate-pulse" />
+      {formatDuration(elapsed)}
+    </span>
+  )
 }
 
 export default function DailyChecklistPage() {
@@ -76,7 +105,6 @@ export default function DailyChecklistPage() {
         .eq('is_active', true)
         .order('sort_order')
 
-      // Group subtasks by task_id
       const grouped: Record<string, TaskSubtask[]> = {}
       for (const st of (subtasks || [])) {
         if (!grouped[st.task_id]) grouped[st.task_id] = []
@@ -84,7 +112,6 @@ export default function DailyChecklistPage() {
       }
       setSubtasksByTask(grouped)
 
-      // Load subtask completions for today's instances
       const instanceIds = (data || []).map((d: any) => d.id)
       if (instanceIds.length > 0) {
         const { data: completions } = await supabase
@@ -92,7 +119,6 @@ export default function DailyChecklistPage() {
           .select('*')
           .in('daily_instance_id', instanceIds)
 
-        // Group by instance_id -> set of subtask_ids
         const compMap: Record<string, Set<string>> = {}
         for (const c of (completions || [])) {
           if (!compMap[c.daily_instance_id]) compMap[c.daily_instance_id] = new Set()
@@ -115,6 +141,23 @@ export default function DailyChecklistPage() {
     setGenerating(false)
   }
 
+  async function handleStart(instanceId: string) {
+    if (!userId) return
+    setProcessing(instanceId)
+
+    const { error } = await supabase.rpc('start_daily_task', {
+      instance_id: instanceId,
+      starter_id: userId,
+    })
+
+    if (error) {
+      alert('Error: ' + error.message)
+    } else {
+      loadData()
+    }
+    setProcessing(null)
+  }
+
   async function toggleSubtask(instanceId: string, subtaskId: string) {
     if (!userId) return
     setTogglingSubtask(subtaskId)
@@ -122,12 +165,19 @@ export default function DailyChecklistPage() {
     const isCompleted = subtaskCompletions[instanceId]?.has(subtaskId)
 
     if (isCompleted) {
-      // Remove completion
       await supabase
         .from('daily_subtask_completions')
         .delete()
         .eq('daily_instance_id', instanceId)
         .eq('subtask_id', subtaskId)
+
+      // Log subtask uncompleted
+      await supabase.rpc('log_subtask_activity', {
+        p_actor_id: userId,
+        p_action: 'subtask_uncompleted',
+        p_daily_instance_id: instanceId,
+        p_subtask_id: subtaskId,
+      })
 
       setSubtaskCompletions((prev) => {
         const next = { ...prev }
@@ -137,11 +187,18 @@ export default function DailyChecklistPage() {
         return next
       })
     } else {
-      // Add completion
       await supabase.from('daily_subtask_completions').insert({
         daily_instance_id: instanceId,
         subtask_id: subtaskId,
         completed_by: userId,
+      })
+
+      // Log subtask completed
+      await supabase.rpc('log_subtask_activity', {
+        p_actor_id: userId,
+        p_action: 'subtask_completed',
+        p_daily_instance_id: instanceId,
+        p_subtask_id: subtaskId,
       })
 
       setSubtaskCompletions((prev) => {
@@ -311,7 +368,10 @@ export default function DailyChecklistPage() {
               {items.map((instance) => {
                 const status = STATUS_CONFIG[instance.status]
                 const isMyTask = instance.completed_by === userId
-                const canComplete = instance.status === 'open' || (instance.status === 'claimed' && isMyTask)
+                const isStarted = !!instance.started_at
+                const isClaimed = instance.status === 'claimed'
+                const canStart = instance.status === 'open' && !isStarted
+                const canComplete = (instance.status === 'open' && !isStarted) || (isClaimed && isMyTask)
                 const canVerify = instance.status === 'pending_verification' && instance.completed_by !== userId
                 const isExpanded = expandedTask === instance.id
                 const subtasks = subtasksByTask[instance.task_id] || []
@@ -334,6 +394,8 @@ export default function DailyChecklistPage() {
                             ? 'border-green-500 bg-green-500'
                             : instance.status === 'pending_verification'
                             ? 'border-orange-400 bg-orange-50'
+                            : isClaimed
+                            ? 'border-yellow-400 bg-yellow-50'
                             : 'border-gray-300'
                         }`}>
                           {instance.status === 'verified' && (
@@ -344,10 +406,13 @@ export default function DailyChecklistPage() {
                           {instance.status === 'pending_verification' && (
                             <span className="text-[10px]">{'\u{23F3}'}</span>
                           )}
+                          {isClaimed && (
+                            <span className="text-[10px]">{'\u{25B6}\u{FE0F}'}</span>
+                          )}
                         </div>
 
                         <div className="flex-1 min-w-0">
-                          {/* Task title - clickable to expand if has subtasks */}
+                          {/* Task title */}
                           <button
                             onClick={() => hasSubtasks ? setExpandedTask(isExpanded ? null : instance.id) : null}
                             className="text-left w-full"
@@ -370,7 +435,24 @@ export default function DailyChecklistPage() {
                             </p>
                           )}
 
-                          {/* Subtask progress bar (compact, always visible if has subtasks) */}
+                          {/* Timer display for in-progress tasks */}
+                          {isClaimed && isStarted && instance.started_at && (
+                            <div className="mt-1">
+                              <ElapsedTimer startedAt={instance.started_at} />
+                            </div>
+                          )}
+
+                          {/* Completed duration display */}
+                          {(instance.status === 'pending_verification' || instance.status === 'verified') &&
+                            instance.started_at && instance.completed_at && (
+                            <span className="inline-flex items-center gap-1 text-xs text-gray-400 mt-1">
+                              {'\u{23F1}\u{FE0F}'} {formatDuration(
+                                Math.floor((new Date(instance.completed_at).getTime() - new Date(instance.started_at).getTime()) / 1000)
+                              )}
+                            </span>
+                          )}
+
+                          {/* Subtask progress bar */}
                           {hasSubtasks && !isExpanded && (
                             <button
                               onClick={() => setExpandedTask(instance.id)}
@@ -453,7 +535,6 @@ export default function DailyChecklistPage() {
                             })}
                           </div>
 
-                          {/* Subtask progress summary */}
                           <div className="mt-2 pt-2 border-t border-gray-50 flex items-center justify-between">
                             <span className="text-xs text-gray-400">
                               {subtaskProgress.done}/{subtaskProgress.total} completed
@@ -466,7 +547,17 @@ export default function DailyChecklistPage() {
                       )}
 
                       {/* Action buttons */}
-                      {canComplete && (
+                      {canStart && (
+                        <button
+                          onClick={() => handleStart(instance.id)}
+                          disabled={processing === instance.id}
+                          className="mt-3 w-full py-2.5 bg-gradient-to-r from-blue-500 to-cyan-600 text-white text-sm font-semibold rounded-xl hover:from-blue-600 hover:to-cyan-700 disabled:opacity-50 transition-all shadow-sm"
+                        >
+                          {processing === instance.id ? 'Starting...' : '\u{25B6}\u{FE0F} Start Task'}
+                        </button>
+                      )}
+
+                      {isClaimed && isMyTask && (
                         <>
                           {showNoteFor === instance.id ? (
                             <div className="mt-3 space-y-2">

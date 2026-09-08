@@ -131,10 +131,27 @@ export type DailyTaskInstance = {
   status: 'open' | 'claimed' | 'pending_verification' | 'verified' | 'missed'
   note: string | null
   points_awarded: number
+  started_at: string | null
   completed_at: string | null
   verified_at: string | null
   created_at: string
   tasks?: Task
   completer?: Profile
   verifier?: Profile
+}
+
+export type ActivityLog = {
+  id: string
+  actor_id: string | null
+  action: 'task_started' | 'task_completed' | 'task_verified' | 'subtask_completed' | 'subtask_uncompleted' | 'bonus_submitted' | 'bonus_verified'
+  daily_instance_id: string | null
+  task_id: string | null
+  subtask_id: string | null
+  task_title: string | null
+  subtask_title: string | null
+  time_slot: string | null
+  duration_seconds: number | null
+  metadata: Record<string, any>
+  created_at: string
+  actor?: Profile
 }
