@@ -41,6 +41,7 @@ export type Task = {
   points: number
   is_active: boolean
   is_recurring: boolean
+  estimated_minutes: number | null
   created_at: string
   task_categories?: TaskCategory
 }
