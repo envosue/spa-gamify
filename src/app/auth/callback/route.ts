@@ -7,7 +7,7 @@ export async function GET(request: Request) {
   const type = searchParams.get('type')
 
   if (code) {
-    const supabase = createServerSupabase()
+    const supabase = await createServerSupabase()
     await supabase.auth.exchangeCodeForSession(code)
   }
 
