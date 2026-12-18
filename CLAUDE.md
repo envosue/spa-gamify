@@ -6,7 +6,7 @@ Owner: Dhaval (owns the Hand & Stone spa, South Trail Crossing, Calgary). Consol
 
 - The app exists, is deployed (Next.js + Supabase on Vercel), and works with the "Option C: Performance Pay" reward model only partly built.
 - **Source recovered 2026-12-17** into `spa-gamify-recovered/` (from commit `b2cc6c5`, GitHub `envosue/spa-gamify`). It type-checks clean and `npm install` works. The old `spa-gamify/` folder is broken (empty source files) and is kept only as a backup until the new one is confirmed good. Work in `spa-gamify-recovered/`.
-- **Still lost:** migration `20250101000009_assigned_daily_tasks.sql` (never committed; check Supabase). `design.md`, the reward plan doc and this file were copied into the recovered repo but are not yet committed.
+- **Database restored and checked 2026-12-17:** migrations 000 to 009 are all applied in the live DB. The 009 file was lost (it was applied by hand, so the tracker stored no SQL); it was reconstructed from the live schema and functions and saved as `supabase/migrations/20250101000009_assigned_daily_tasks.sql` in the recovered repo, not yet committed. The admin UI that used 009 (assigning owners, calling `reassign_daily_task`) was never committed and must be rebuilt. `design.md`, the reward plan doc and this file were copied into the recovered repo but are not yet committed.
 - Next build work: the daily roles-and-ownership layer (section 3 and 4). Nothing of it is built yet.
 
 ## 2. Goal
@@ -58,7 +58,7 @@ Design decisions:
 - The schedule cannot be read from Zenoti (no API), so assignments are entered in the app with a rotation default.
 - A shared tablet at the front or back desk, so the app does not depend on staff phones.
 
-To resolve when building: the app's `time_slot` values (morning / midday / evening / anytime) do not match the two shifts (9-3, 3-9); decide how shifts map onto them or replace them for slot tasks. Migration 009 (`assigned_daily_tasks`) may already add per-person assignment; its contents are lost, so check the live Supabase schema before adding columns.
+To resolve when building: the app's `time_slot` values (morning / midday / evening / anytime) do not match the two shifts (9-3, 3-9); decide how shifts map onto them or replace them for slot tasks. Migration 009 already gives per-person assignment: `scheduled_tasks.assigned_to` is a fixed default owner per recurring task, and `reassign_daily_task` changes one day's owner. There is no per-shift assignment yet, so the roles layer needs a rotation/assignment table or screen on top of this (the owner of an instance is stored in `daily_task_instances.completed_by`).
 
 ## 5. Existing app: Spa Gamify
 
@@ -92,7 +92,7 @@ vercel.json         crons
 | 006 activity_logging | activity_logs (admin-viewable), `start_daily_task`, `log_subtask_activity`, updated complete/verify functions |
 | 007 fix_bonus_task_logging | updated `verify_task_completion` |
 | 008 estimated_minutes | `tasks.estimated_minutes` |
-| 009 assigned_daily_tasks | lost; contents not read. Possibly per-person assignment |
+| 009 assigned_daily_tasks | `scheduled_tasks.assigned_to` (default owner, FK profiles, on delete set null); `generate_daily_tasks` creates assigned tasks already `claimed` with `completed_by` = owner; new `reassign_daily_task(instance_id, new_assignee)` (open or claimed only). File reconstructed 2026-12-17 from the live DB (original lost, was applied by hand) |
 
 Instance statuses: `open`, `claimed`, `pending_verification`, `verified`, `missed`. Roles: `employee`, `admin`. Points columns on profiles: `total_points` (spendable balance), `monthly_points` (resets on the 1st), `all_time_points` (never resets).
 
@@ -150,7 +150,7 @@ What was done: commit `b2cc6c5` ("Add some extra layers for task management", 12
 
 Still to do:
 1. Commit and push `design.md`, `docs/` and `CLAUDE.md` so they are no longer only on disk.
-2. Recover migration 009 and any newer work: check the Supabase project (schema and the `schema_migrations` table), then the Vercel deployment, then Time Machine. Check GitHub for anything newer than `b2cc6c5`.
+2. Migration 009 is reconstructed. Still check the Vercel deployment and GitHub for anything newer than `b2cc6c5` (especially the admin UI for assigning owners).
 3. Move the project out of any synced folder, then retire the old `spa-gamify/` folder (do not delete it until step 1 is pushed).
 4. Run `npm audit fix` (next 16.x critical, plus sharp, ws, source-map-js, semver) and then `npm run build`.
 
@@ -159,7 +159,7 @@ Still to do:
 - Who is the Shift Lead each day, and is the lead the person who signs off?
 - Should each area handle its own bins, or one person (Associate 2) handle all bins? Current design: Associate 2 handles all bins.
 - Alerts: text, email, or GHL workflow?
-- Is there anything on GitHub, Vercel or Supabase newer than `b2cc6c5`, including migration 009?
+- Is there anything on GitHub or Vercel newer than `b2cc6c5`, especially the admin UI for assigning owners?
 
 ## 12. Reference files
 
